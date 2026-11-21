@@ -1717,10 +1717,23 @@ class PdfWriter(PdfDocCommon):
         # write incremented xref
         xref_location = stream.tell()
         xr_id = len(self._objects) + 1
+        # The cross-reference stream lists its own object as well.
+        object_positions[xr_id] = (xref_location, 0)
+        if xr_id == current_stop:
+            object_blocks[-1][1] += 1
+        else:
+            object_blocks.append([xr_id, 1])
         stream.write(f"{xr_id} 0 obj".encode())
+        # Free entries are not loaded as objects, so xr_id + 1 can be below /Size
+        # of the previous trailer. Keep that /Size if it is an integer within the
+        # object ID limit of incremental cloning.
+        size = xr_id + 1
+        previous_size = self._reader.trailer.get(TrailerKeys.SIZE)
+        if isinstance(previous_size, int) and size < previous_size <= self._incremental_clone_object_id_limit + 1:
+            size = previous_size
         init_data = {
             NameObject("/Type"): NameObject("/XRef"),
-            NameObject("/Size"): NumberObject(xr_id + 1),
+            NameObject("/Size"): NumberObject(size),
             NameObject("/Root"): self.root_object.indirect_reference,
             NameObject("/Filter"): NameObject("/FlateDecode"),
             NameObject("/Index"): ArrayObject(
@@ -1731,14 +1744,10 @@ class PdfWriter(PdfDocCommon):
             ),
             "__streamdata__": b"",
         }
-        if self._info is not None and (
-            self._info.indirect_reference.idnum - 1  # type: ignore[union-attr]
-            >= len(self._original_hash)
-            or cast(IndirectObject, self._info).hash_bin()  # kept for future
-            != self._original_hash[
-                self._info.indirect_reference.idnum - 1  # type: ignore[union-attr]
-            ]
-        ):
+        # Repeat /Info of the previous trailer (ISO 32000-1, 7.5.6 asks for all
+        # its entries except /Prev). Readers that only use the last trailer
+        # would otherwise not see it when it was unchanged.
+        if self._info is not None:
             init_data[NameObject(TrailerKeys.INFO)] = self._info.indirect_reference
         init_data[NameObject(TrailerKeys.PREV)] = NumberObject(self._reader._startxref)
         if self._file_identifiers:

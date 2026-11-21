@@ -4992,6 +4992,148 @@ def test_write__incremental__encrypted_source():
     assert output.getvalue() == b""
 
 
+@pytest.mark.parametrize("change_page", [True, False])
+def test_write__incremental__trailer_of_update(change_page):
+    """
+    The cross-reference stream of an update lists itself, and the update repeats /Info.
+
+    Readers that only use the last trailer, such as qpdf, did not see /Info when it was unchanged.
+    """
+    source = RESOURCE_ROOT / "crazyones.pdf"
+    info_reference = PdfReader(source).trailer.raw_get("/Info")
+    writer = PdfWriter(source, incremental=True)
+    if change_page:
+        writer.pages[0][NameObject("/Rotate")] = NumberObject(90)
+    else:
+        writer.add_metadata({"/Title": "Changed title"})
+    output = BytesIO()
+    writer.write(output)
+
+    reader = PdfReader(output)
+    # The object at startxref is the cross-reference stream of the update.
+    xref_stream_id = int(output.getvalue()[reader._startxref:].split(maxsplit=1)[0])
+    assert reader.xref[0][xref_stream_id] == reader._startxref
+    xref_stream = reader.get_object(xref_stream_id)
+    assert xref_stream["/Type"] == "/XRef"
+    object_numbers = {number for numbers in reader.xref.values() for number in numbers} | set(reader.xref_objStm)
+    assert xref_stream["/Size"] == max(object_numbers) + 1
+    assert xref_stream.raw_get("/Info").idnum == info_reference.idnum
+
+
+def test_write__incremental__trailer_of_update__without_info():
+    """A document without /Info gets no /Info entry in the trailer of an update."""
+    writer = PdfWriter(RESOURCE_ROOT / "missing_info.pdf", incremental=True)
+    writer.pages[0][NameObject("/Rotate")] = NumberObject(90)
+    output = BytesIO()
+    writer.write(output)
+
+    reader = PdfReader(output)
+    xref_stream = reader.get_object(int(output.getvalue()[reader._startxref:].split(maxsplit=1)[0]))
+    assert xref_stream["/Type"] == "/XRef"
+    assert "/Info" not in xref_stream
+    assert reader.pages[0]["/Rotate"] == 90
+
+
+def _pdf_with_free_entries_at_end(free_count: int, size: bytes | None = None, xref_stream: bool = False) -> bytes:
+    """
+    A one-page PDF with objects 1 to 4, followed by `free_count` free entries.
+
+    With `xref_stream`, the cross-reference section is a stream with object number 5.
+    """
+    data = bytearray(b"%PDF-1.5\n")
+    offsets = []
+    for body in (
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << >> >>",
+            b"<< /Producer (test) >>",
+    ):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n%s\nendobj\n" % (len(offsets), body)
+    xref_offset = len(data)
+    first_free = len(offsets) + 1 + xref_stream
+    free_numbers = list(range(first_free, first_free + free_count))
+    # Object 0 starts the list of free objects, and the last free object ends it.
+    next_free = [*free_numbers[1:], 0][:free_count]
+    trailer = b"/Root 1 0 R /Info 4 0 R /Size %s" % (size or b"%d" % (first_free + free_count))
+    if xref_stream:
+        rows = [(0, free_numbers[0] if free_numbers else 0, 65535)]
+        rows += [(1, offset, 0) for offset in [*offsets, xref_offset]]
+        rows += [(0, number, 1) for number in next_free]
+        entries = b"".join(bytes([kind]) + field.to_bytes(4, "big") + generation.to_bytes(2, "big")
+                           for kind, field, generation in rows)
+        data += b"5 0 obj\n<< /Type /XRef /W [1 4 2] /Length %d %s >>\nstream\n%s\nendstream\nendobj\n" % (
+            len(entries), trailer, entries
+        )
+    else:
+        data += b"xref\n0 %d\n" % (first_free + free_count)
+        data += b"%010d 65535 f \n" % (free_numbers[0] if free_numbers else 0)
+        data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+        data += b"".join(b"%010d 00001 f \n" % number for number in next_free)
+        data += b"trailer\n<< %s >>\n" % trailer
+    data += b"startxref\n%d\n%%%%EOF\n" % xref_offset
+    return bytes(data)
+
+
+@pytest.mark.parametrize("xref_stream", [False, True])
+@pytest.mark.parametrize("free_count", [2, 3])
+def test_write__incremental__trailer_of_update__free_objects_at_end(free_count, xref_stream):
+    """/Size does not shrink when the previous section ends with free entries."""
+    source = _pdf_with_free_entries_at_end(free_count, xref_stream=xref_stream)
+    previous_size = PdfReader(BytesIO(source)).trailer["/Size"]
+    writer = PdfWriter(BytesIO(source), incremental=True)
+    writer.pages[0][NameObject("/Rotate")] = NumberObject(90)
+    output = BytesIO()
+    writer.write(output)
+
+    reader = PdfReader(output)
+    assert reader.trailer["/Size"] == previous_size
+    assert reader.pages[0]["/Rotate"] == 90
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        (b"30.5", 6),
+        (b"-3", 6),
+        (b"300", 300),
+        (b"2000000", 6),  # above the default object ID limit
+    ],
+)
+def test_write__incremental__trailer_of_update__size_of_previous_trailer(size, expected):
+    """/Size of the previous trailer is kept only if it is a larger integer within the object ID limit."""
+    writer = PdfWriter(BytesIO(_pdf_with_free_entries_at_end(0, size=size)), incremental=True)
+    writer.pages[0][NameObject("/Rotate")] = NumberObject(90)
+    output = BytesIO()
+    writer.write(output)
+
+    reader = PdfReader(output)
+    assert reader.trailer["/Size"] == expected
+    assert reader.pages[0]["/Rotate"] == 90
+
+
+def test_write__incremental__trailer_of_update__second_update(caplog):
+    """A second update does not reuse the number of the first update's cross-reference stream."""
+    writer = PdfWriter(RESOURCE_ROOT / "crazyones.pdf", incremental=True)
+    writer.pages[0][NameObject("/Rotate")] = NumberObject(90)
+    first_update = BytesIO()
+    writer.write(first_update)
+    first_size = PdfReader(first_update).trailer["/Size"]
+
+    writer = PdfWriter(first_update, incremental=True)
+    writer.add_metadata({"/Title": "Second update"})
+    output = BytesIO()
+    writer.write(output)
+
+    reader = PdfReader(output)
+    xref_stream_id = int(output.getvalue()[reader._startxref:].split(maxsplit=1)[0])
+    assert xref_stream_id == first_size
+    assert reader.trailer["/Size"] == first_size + 1
+    assert reader.metadata.title == "Second update"
+    assert reader.pages[0]["/Rotate"] == 90
+    assert "Overwriting cache" not in caplog.text
+
+
 @pytest.mark.timeout(5)
 def test_get_filtered_outline__first__cyclic(caplog) -> None:
     writer = PdfWriter()
