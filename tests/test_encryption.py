@@ -16,7 +16,7 @@ from pypdf import PasswordType, PdfReader, PdfWriter, Transformation
 from pypdf._crypt_providers import aes_cbc_encrypt, crypt_provider
 from pypdf._crypt_providers._fallback import _DEPENDENCY_ERROR_STR
 from pypdf._encryption import AlgV5, CryptAES, CryptRC4, EncryptAlgorithm, Encryption, _saslprep
-from pypdf.errors import DependencyError, PdfReadError, PdfStreamError, WrongPasswordError
+from pypdf.errors import DependencyError, FileNotDecryptedError, PdfReadError, PdfStreamError, WrongPasswordError
 from pypdf.generic import ByteStringObject, DecodedStreamObject, DictionaryObject, NameObject, NullObject, NumberObject
 from tests import RESOURCE_ROOT, SAMPLE_ROOT, get_data_from_url
 
@@ -26,62 +26,74 @@ HAS_AES = USE_CRYPTOGRAPHY or USE_PYCRYPTODOME
 
 
 @pytest.mark.parametrize(
-    ("name", "requires_aes"),
+    ("name", "requires_aes", "password_type"),
     [
-        pytest.param("unencrypted.pdf", False, id="unencrypted"),
+        pytest.param("unencrypted.pdf", False, None, id="unencrypted"),
         # created by:
         # qpdf --encrypt "" "" 40 -- unencrypted.pdf r2-empty-password.pdf
-        pytest.param("r2-empty-password.pdf", False, id="r2-empty-password"),
+        pytest.param("r2-empty-password.pdf", False, PasswordType.NOT_DECRYPTED, id="r2-empty-password"),
         # created by:
         # qpdf --encrypt "" "" 128 -- unencrypted.pdf r3-empty-password.pdf
-        pytest.param("r3-empty-password.pdf", False, id="r3-empty-password"),
+        pytest.param("r3-empty-password.pdf", False, PasswordType.NOT_DECRYPTED, id="r3-empty-password"),
+        # The R2 to R4 *-user-password files were made with an empty owner password,
+        # so the user password was used as the owner password (ISO 32000-1,
+        # algorithm 3, step a). pypdf checks the owner password first and returns
+        # OWNER_PASSWORD.
         # created by:
         # qpdf --encrypt "asdfzxcv" "" 40 -- unencrypted.pdf r2-user-password.pdf
-        pytest.param("r2-user-password.pdf", False, id="r2-user-password"),
+        pytest.param("r2-user-password.pdf", False, PasswordType.OWNER_PASSWORD, id="r2-user-password"),
         # created by:
         # qpdf --encrypt "" "asdfzxcv" 40 -- unencrypted.pdf r2-owner-password.pdf
-        pytest.param("r2-owner-password.pdf", False, id="r2-owner-password"),
+        pytest.param("r2-owner-password.pdf", False, PasswordType.OWNER_PASSWORD, id="r2-owner-password"),
         # created by:
         # qpdf --encrypt "asdfzxcv" "" 128 -- unencrypted.pdf r3-user-password.pdf
-        pytest.param("r3-user-password.pdf", False, id="r3-user-password"),
+        pytest.param("r3-user-password.pdf", False, PasswordType.OWNER_PASSWORD, id="r3-user-password"),
+        # created by qpdf 12.4.2:
+        # qpdf --allow-weak-crypto --encrypt "" "asdfzxcv" 128 -- unencrypted.pdf r3-owner-password.pdf
+        pytest.param("r3-owner-password.pdf", False, PasswordType.OWNER_PASSWORD, id="r3-owner-password"),
         # created by:
         # qpdf --encrypt "asdfzxcv" "" 128 --force-V4 -- unencrypted.pdf r4-user-password.pdf
-        pytest.param("r4-user-password.pdf", False, id="r4-user-password"),
+        pytest.param("r4-user-password.pdf", False, PasswordType.OWNER_PASSWORD, id="r4-user-password"),
         # created by:
         # qpdf --encrypt "" "asdfzxcv" 128 --force-V4 -- unencrypted.pdf r4-owner-password.pdf
-        pytest.param("r4-owner-password.pdf", False, id="r4-owner-password"),
+        pytest.param("r4-owner-password.pdf", False, PasswordType.OWNER_PASSWORD, id="r4-owner-password"),
         # created by:
         # qpdf --encrypt "asdfzxcv" "" 128 --use-aes=y -- unencrypted.pdf r4-aes-user-password.pdf
-        pytest.param("r4-aes-user-password.pdf", True, id="r4-aes-user-password"),
+        pytest.param("r4-aes-user-password.pdf", True, PasswordType.OWNER_PASSWORD, id="r4-aes-user-password"),
         # created by:
         # qpdf --encrypt "" "" 256 --force-R5 -- unencrypted.pdf r5-empty-password.pdf
-        pytest.param("r5-empty-password.pdf", True, id="r5-empty-password"),
+        pytest.param("r5-empty-password.pdf", True, PasswordType.NOT_DECRYPTED, id="r5-empty-password"),
+        # The R5 and R6 *-user-password files have the empty string as owner
+        # password, so "asdfzxcv" only matches the user password.
         # created by:
         # qpdf --encrypt "asdfzxcv" "" 256 --force-R5 -- unencrypted.pdf r5-user-password.pdf
-        pytest.param("r5-user-password.pdf", True, id="r5-user-password"),
+        pytest.param("r5-user-password.pdf", True, PasswordType.USER_PASSWORD, id="r5-user-password"),
         # created by:
         # qpdf --encrypt "" "asdfzxcv" 256 --force-R5 -- unencrypted.pdf r5-owner-password.pdf
-        pytest.param("r5-owner-password.pdf", True, id="r5-owner-password"),
+        pytest.param("r5-owner-password.pdf", True, PasswordType.OWNER_PASSWORD, id="r5-owner-password"),
         # created by:
         # qpdf --encrypt "" "" 256 -- unencrypted.pdf r6-empty-password.pdf
-        pytest.param("r6-empty-password.pdf", True, id="r6-empty-password"),
+        pytest.param("r6-empty-password.pdf", True, PasswordType.NOT_DECRYPTED, id="r6-empty-password"),
         # created by:
         # qpdf --encrypt "asdfzxcv" "" 256 -- unencrypted.pdf r6-user-password.pdf
-        pytest.param("r6-user-password.pdf", True, id="r6-user-password"),
+        pytest.param("r6-user-password.pdf", True, PasswordType.USER_PASSWORD, id="r6-user-password"),
         # created by:
         # qpdf --encrypt "" "asdfzxcv" 256 -- unencrypted.pdf r6-owner-password.pdf
-        pytest.param("r6-owner-password.pdf", True, id="r6-owner-password"),
+        pytest.param("r6-owner-password.pdf", True, PasswordType.OWNER_PASSWORD, id="r6-owner-password"),
     ],
 )
-def test_encryption(name, requires_aes):
+def test_encryption(name, requires_aes, password_type):
     """
     Encrypted PDFs are handled correctly.
 
     This test function ensures that:
     - If PyCryptodome or cryptography is not available and required, a DependencyError is raised
     - Encrypted PDFs are identified correctly
-    - Decryption works for encrypted PDFs
+    - Decrypting with "asdfzxcv" returns the expected password type
     - Metadata is properly extracted from the decrypted PDF
+
+    Some files open with the empty password, so reading them does not show whether
+    "asdfzxcv" was verified. Only the returned password type does.
     """
     inputfile = RESOURCE_ROOT / "encryption" / name
     if requires_aes and not HAS_AES:
@@ -96,7 +108,7 @@ def test_encryption(name, requires_aes):
         assert not ipdf.is_encrypted
     else:
         assert ipdf.is_encrypted
-        ipdf.decrypt("asdfzxcv")
+        assert ipdf.decrypt("asdfzxcv") == password_type
     assert len(ipdf.pages) == 1
     dd = dict(ipdf.metadata)
     # remove empty value entry
@@ -112,15 +124,29 @@ def test_encryption(name, requires_aes):
 
 
 @pytest.mark.parametrize(
-    ("name", "user_passwd", "owner_passwd"),
+    ("name", "user_passwd", "owner_passwd", "requires_aes"),
     [
+        # created by qpdf 12.4.2:
+        # qpdf --allow-weak-crypto --encrypt "foo" "bar" 40 -- unencrypted.pdf r2-both-passwords.pdf
+        pytest.param("r2-both-passwords.pdf", "foo", "bar", False, id="r2-both-passwords"),
+        # created by qpdf 12.4.2:
+        # qpdf --allow-weak-crypto --encrypt "foo" "bar" 128 -- unencrypted.pdf r3-both-passwords.pdf
+        pytest.param("r3-both-passwords.pdf", "foo", "bar", False, id="r3-both-passwords"),
+        # created by qpdf 12.4.2:
+        # qpdf --allow-weak-crypto --encrypt "foo" "bar" 128 --force-V4 -- unencrypted.pdf r4-both-passwords.pdf
+        pytest.param("r4-both-passwords.pdf", "foo", "bar", False, id="r4-both-passwords"),
+        # created by qpdf 12.4.2:
+        # qpdf --encrypt "foo" "bar" 128 --use-aes=y -- unencrypted.pdf r4-aes-both-passwords.pdf
+        pytest.param("r4-aes-both-passwords.pdf", "foo", "bar", True, id="r4-aes-both-passwords"),
+        # created by qpdf 12.4.2:
+        # qpdf --encrypt "foo" "bar" 256 --force-R5 -- unencrypted.pdf r5-both-passwords.pdf
+        pytest.param("r5-both-passwords.pdf", "foo", "bar", True, id="r5-both-passwords"),
         # created by
         # qpdf --encrypt "foo" "bar" 256 -- unencrypted.pdf r6-both-passwords.pdf
-        pytest.param("r6-both-passwords.pdf", "foo", "bar", id="r6-both-passwords"),
+        pytest.param("r6-both-passwords.pdf", "foo", "bar", True, id="r6-both-passwords"),
     ],
 )
-@pytest.mark.skipif(not HAS_AES, reason="No AES implementation")
-def test_pdf_with_both_passwords(name, user_passwd, owner_passwd):
+def test_pdf_with_both_passwords(name, user_passwd, owner_passwd, requires_aes):
     """
     PDFs with both user and owner passwords are handled correctly.
 
@@ -128,14 +154,31 @@ def test_pdf_with_both_passwords(name, user_passwd, owner_passwd):
     - Encrypted PDFs with both user and owner passwords are identified correctly
     - Decryption works for both user and owner passwords
     - The correct password type is returned after decryption
-    - The number of pages is correctly identified after decryption
+    - The number of pages, the metadata and the text are readable after decryption
+    - A wrong or empty password does not decrypt the file
+
+    Each password gets its own reader. The user password is not empty, so a broken
+    owner password check cannot pass by falling back to an empty user password.
     """
+    if requires_aes and not HAS_AES:
+        pytest.skip("No AES implementation")
     inputfile = RESOURCE_ROOT / "encryption" / name
-    ipdf = pypdf.PdfReader(inputfile)
-    assert ipdf.is_encrypted
-    assert ipdf.decrypt(user_passwd) == PasswordType.USER_PASSWORD
-    assert ipdf.decrypt(owner_passwd) == PasswordType.OWNER_PASSWORD
-    assert len(ipdf.pages) == 1
+    for password, password_type in (
+        (user_passwd, PasswordType.USER_PASSWORD),
+        (owner_passwd, PasswordType.OWNER_PASSWORD),
+    ):
+        ipdf = pypdf.PdfReader(inputfile)
+        assert ipdf.is_encrypted
+        assert ipdf.decrypt(password) == password_type
+        assert len(ipdf.pages) == 1
+        assert ipdf.metadata["/Author"] == "cheng"
+        assert "pdf encryption test" in ipdf.pages[0].extract_text()
+
+    for password in ("wrong", ""):
+        ipdf = pypdf.PdfReader(inputfile)
+        assert ipdf.decrypt(password) == PasswordType.NOT_DECRYPTED
+        with pytest.raises(FileNotDecryptedError):
+            len(ipdf.pages)
 
 
 @pytest.mark.skipif(not HAS_AES, reason="No AES implementation")
