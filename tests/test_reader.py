@@ -27,6 +27,7 @@ from pypdf.errors import (
 from pypdf.filters import FlateDecode, decode_stream_data
 from pypdf.generic import (
     ArrayObject,
+    ByteStringObject,
     Destination,
     DictionaryObject,
     EncodedStreamObject,
@@ -126,6 +127,19 @@ def test_read_metadata_title_is_utf8():
         title = reader.metadata.title
         # Should be a str.
         assert title == "Microsoft Word - トランスバース社買収電話会議英語Final.docx"
+
+
+def test_read_metadata_title__null_byte():
+    """A null byte is not defined in PDFDocEncoding, so the title is read as a ByteStringObject."""
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer._info[NameObject("/Title")] = ByteStringObject(b"Annual report\x00")
+    stream = BytesIO()
+    writer.write(stream)
+
+    metadata = PdfReader(stream).metadata
+    assert isinstance(metadata.title_raw, ByteStringObject)
+    assert metadata.title == "Annual report\x00"
 
 
 @pytest.mark.enable_socket

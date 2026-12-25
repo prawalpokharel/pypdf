@@ -627,7 +627,12 @@ class ByteStringObject(bytes, PdfObject):
         stream.write(b">")
 
     def __str__(self) -> str:
-        charset_to_try = ["utf-16", *list(NameObject.CHARSETS)]
+        charset_to_try = list(NameObject.CHARSETS)
+        # UTF-16 text strings have to start with a byte order mark, see
+        # ISO 32000-2:2020, 7.9.2.2.1. Without one, other text with an even
+        # length would often be decoded as UTF-16.
+        if self.startswith((codecs.BOM_UTF16_BE, codecs.BOM_UTF16_LE)):
+            charset_to_try.insert(0, "utf-16")
         for enc in charset_to_try:
             try:
                 return self.decode(enc)

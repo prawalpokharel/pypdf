@@ -177,7 +177,7 @@ def test_byte_encoded_named_destinations():
             "/Zoom": NullObject()
         },
         # This is the same as the previous entry, but with `str(name)` instead of the title.
-        "楣整搮捡귃㉫㈰爵捡牥汦杩瑨敷杩瑨瑳瑡捩慤慴": {
+        "cite.dacík2025racerflightweightstaticdata": {
             "/Left": 133.768,
             "/Page": page.indirect_reference,
             "/Title": "cite.dacÃ\xadk2025racerflightweightstaticdata",

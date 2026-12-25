@@ -708,6 +708,21 @@ def test_bytestringobject():
     assert stream.read() == b"<73747265616d>"  # TODO: how can we verify this?
 
 
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"\xfe\xff\x00A\x00B", "AB"),
+        (b"\xff\xfeA\x00B\x00", "AB"),
+        # Text with an even length, but without a byte order mark.
+        (b"EN-US\x00", "EN-US\x00"),
+        ("Größe\x00".encode(), "Größe\x00"),
+        (b"Caf\xe9 \x00", "Café \x00"),
+    ],
+)
+def test_bytestringobject__str(data, expected):
+    assert str(ByteStringObject(data)) == expected
+
+
 def test_dictionaryobject_key_is_no_pdfobject():
     do = DictionaryObject({NameObject("/S"): NameObject("/GoTo")})
     with pytest.raises(TypeError, match=r"^Key must be a PdfObject$") as exc:
