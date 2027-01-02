@@ -74,11 +74,11 @@ def test_byte_string_object__str__utf16_ending_in_null_byte(value: bytes, expect
     ("value", "expected"),
     [
         pytest.param(b"Title\x00", "Title", id="text"),
-        # With an empty text, metadata.title would return the raw ByteStringObject.
         pytest.param(b"\x00", "\x00", id="only null byte"),
     ],
 )
 def test_byte_string_object__str__metadata_title(value: bytes, expected: str) -> None:
+    """The metadata title is readable if it ends in a null byte."""
     writer = PdfWriter()
     writer.add_blank_page(100, 100)
     writer.add_metadata({"/Title": "placeholder"})
